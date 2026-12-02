@@ -1,14 +1,16 @@
+# Analysis outputs
 
-# Reports
-
-This folder is intended for generated analysis outputs, summary tables, and visualizations.
-
-After downloading the dataset and placing the required CSV files in the `data/` directory, run:
+Run the analysis pipeline after placing the required Olist CSV files in `data/`:
 
 ```bash
 python src/analyze.py
 ```
 
-Review the generated outputs before using any metrics in a resume or project report.
+The script generates:
+- Monthly and category performance tables.
+- Customer-level RFM scores and segment summaries.
+- Cohort retention table.
+- Summary metrics in JSON.
+- RFM and cohort-retention charts in `reports/figures/`.
 
-Generated reports are excluded from Git tracking by default.
+Generated outputs are written locally. They can be committed to Git when they are useful for documenting a reproducible project run. Raw source CSVs remain excluded from version control.

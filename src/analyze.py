@@ -1,150 +1,71 @@
-"""Reproducible starter analysis for the Olist e-commerce dataset."""
+"""Olist analytics pipeline: RFM, cohort retention and Power BI exports."""
 from pathlib import Path
+import json
+import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import seaborn as sns
 
-ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data"
-REPORTS = ROOT / "reports"
-REPORTS.mkdir(exist_ok=True)
+ROOT=Path(__file__).resolve().parents[1]
+DATA=ROOT/"data"; OUT=ROOT/"reports"; FIG=OUT/"figures"; BI=ROOT/"powerbi"/"data"
+for folder in (OUT,FIG,BI): folder.mkdir(parents=True,exist_ok=True)
 
-def load_csv(name):
-    path = DATA / name
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Missing {path.name}. Download the Olist dataset from "
-            "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce "
-            "and place the CSV in the data/ directory."
-        )
+def load(name):
+    path=DATA/name
+    if not path.exists(): raise FileNotFoundError(f"Place {name} in data/ (download the Olist dataset from Kaggle).")
     return pd.read_csv(path)
 
 def main():
-    orders = load_csv("olist_orders_dataset.csv")
-    items = load_csv("olist_order_items_dataset.csv")
-    customers = load_csv("olist_customers_dataset.csv")
-    products = load_csv("olist_products_dataset.csv")
-    translation = load_csv("product_category_name_translation.csv")
-    reviews = load_csv("olist_order_reviews_dataset.csv")
-
-    # Parse date fields explicitly.
-    date_cols = [
-        "order_purchase_timestamp", "order_approved_at",
-        "order_delivered_customer_date", "order_estimated_delivery_date"
-    ]
-    for col in date_cols:
-        if col in orders.columns:
-            orders[col] = pd.to_datetime(orders[col], errors="coerce")
-
-    # Basic data quality report.
-    quality = []
-    for table_name, df in [
-        ("orders", orders), ("items", items), ("customers", customers),
-        ("products", products), ("reviews", reviews)
-    ]:
-        quality.append({
-            "table": table_name,
-            "rows": len(df),
-            "duplicate_rows": int(df.duplicated().sum()),
-            "columns_with_missing_values": int(df.isna().any().sum())
-        })
-    pd.DataFrame(quality).to_csv(REPORTS / "data_quality_summary.csv", index=False)
-
-    # Order-level sales: aggregate item lines before joining to orders.
-    order_items = (
-        items.groupby("order_id", as_index=False)
-        .agg(item_sales=("price", "sum"),
-             freight_value=("freight_value", "sum"),
-             item_count=("order_item_id", "count"))
-    )
-    order_summary = orders.merge(order_items, on="order_id", how="left")
-    order_summary = order_summary.merge(
-        customers[["customer_id", "customer_unique_id", "customer_state"]],
-        on="customer_id", how="left"
-    )
-    order_summary["order_value_including_freight"] = (
-        order_summary["item_sales"].fillna(0) +
-        order_summary["freight_value"].fillna(0)
-    )
-    order_summary["purchase_month"] = (
-        order_summary["order_purchase_timestamp"].dt.to_period("M").astype("string")
-    )
-
-    monthly = (
-        order_summary.dropna(subset=["purchase_month"])
-        .groupby("purchase_month", as_index=False)
-        .agg(orders=("order_id", "nunique"),
-             item_sales=("item_sales", "sum"),
-             customers=("customer_unique_id", "nunique"))
-    )
-    monthly.to_csv(REPORTS / "monthly_trends.csv", index=False)
-
-    delivered = order_summary[
-        order_summary["order_status"].eq("delivered")
-    ].copy()
-    delivered["delivery_days"] = (
-        delivered["order_delivered_customer_date"] -
-        delivered["order_purchase_timestamp"]
-    ).dt.total_seconds() / 86400
-    delivered["is_late"] = (
-        delivered["order_delivered_customer_date"] >
-        delivered["order_estimated_delivery_date"]
-    )
-    delivery_summary = pd.DataFrame([{
-        "delivered_orders_with_valid_delivery_days": int(delivered["delivery_days"].notna().sum()),
-        "average_delivery_days": delivered["delivery_days"].mean(),
-        "median_delivery_days": delivered["delivery_days"].median(),
-        "orders_with_estimate_and_actual": int(delivered["is_late"].notna().sum()),
-        "late_delivery_rate": delivered["is_late"].mean()
-    }])
-    delivery_summary.to_csv(REPORTS / "delivery_summary.csv", index=False)
-
-    # Category sales. Translate Portuguese category names where possible.
-    product_categories = products.merge(
-        translation, on="product_category_name", how="left"
-    )
-    category_items = items.merge(
-        product_categories[["product_id", "product_category_name_english"]],
-        on="product_id", how="left"
-    )
-    category_sales = (
-        category_items.groupby("product_category_name_english", dropna=False, as_index=False)
-        .agg(item_sales=("price", "sum"),
-             items_sold=("order_item_id", "count"))
-        .sort_values("item_sales", ascending=False)
-    )
-    category_sales.to_csv(REPORTS / "category_sales.csv", index=False)
-
-    # Repeat-purchase analysis uses customer_unique_id to identify customers
-    # across multiple customer_id records.
-    customer_orders = (
-        order_summary.dropna(subset=["customer_unique_id"])
-        .groupby("customer_unique_id", as_index=False)
-        .agg(distinct_orders=("order_id", "nunique"))
-    )
-    customer_orders["is_repeat_customer"] = customer_orders["distinct_orders"] > 1
-    repeat_summary = pd.DataFrame([{
-        "unique_customers": len(customer_orders),
-        "repeat_customers": int(customer_orders["is_repeat_customer"].sum()),
-        "repeat_customer_rate": customer_orders["is_repeat_customer"].mean()
-    }])
-    repeat_summary.to_csv(REPORTS / "repeat_customer_summary.csv", index=False)
-
-    # Save a monthly trend plot for use in the report/dashboard.
-    if not monthly.empty:
-        sns.set_theme()
-        fig, ax = plt.subplots(figsize=(12, 5))
-        ax.plot(monthly["purchase_month"], monthly["orders"], marker="o")
-        ax.set_title("Monthly Order Volume")
-        ax.set_xlabel("Purchase month")
-        ax.set_ylabel("Unique orders")
-        ax.tick_params(axis="x", rotation=60)
-        fig.tight_layout()
-        fig.savefig(REPORTS / "monthly_order_volume.png", dpi=160)
-        plt.close(fig)
-
-    print(f"Analysis complete. Review generated files in: {REPORTS}")
-    print("Validate the metrics and document findings before publishing conclusions.")
-
-if __name__ == "__main__":
-    main()
+    orders=load("olist_orders_dataset.csv"); items=load("olist_order_items_dataset.csv")
+    customers=load("olist_customers_dataset.csv"); products=load("olist_products_dataset.csv")
+    translation=load("product_category_name_translation.csv")
+    for col in ["order_purchase_timestamp","order_delivered_customer_date","order_estimated_delivery_date"]:
+        orders[col]=pd.to_datetime(orders[col],errors="coerce")
+    item_order=items.groupby("order_id",as_index=False).agg(item_revenue=("price","sum"),freight_value=("freight_value","sum"),item_count=("order_item_id","count"))
+    base=orders.merge(item_order,on="order_id",how="left").merge(customers[["customer_id","customer_unique_id","customer_state","customer_city"]],on="customer_id",how="left")
+    base[["item_revenue","freight_value","item_count"]]=base[["item_revenue","freight_value","item_count"]].fillna(0)
+    base["purchase_month"]=base.order_purchase_timestamp.dt.to_period("M").astype("string")
+    base["delivery_days"]=(base.order_delivered_customer_date-base.order_purchase_timestamp).dt.total_seconds()/86400
+    valid=base.order_delivered_customer_date.notna() & base.order_estimated_delivery_date.notna()
+    base["delivery_status"]=np.select([~valid,base.order_delivered_customer_date>base.order_estimated_delivery_date],["Unknown","Late"],default="On time or early")
+    base.groupby("purchase_month",dropna=True,as_index=False).agg(order_count=("order_id","nunique"),item_revenue=("item_revenue","sum"),unique_customers=("customer_unique_id","nunique")).to_csv(OUT/"monthly_trends.csv",index=False)
+    cat=items.merge(products[["product_id","product_category_name"]],on="product_id",how="left").merge(translation,on="product_category_name",how="left")
+    cat["category"]=cat.product_category_name_english.fillna(cat.product_category_name).fillna("Unknown")
+    cat.groupby("category",as_index=False).agg(item_revenue=("price","sum"),units_sold=("order_item_id","count")).sort_values("item_revenue",ascending=False).to_csv(OUT/"category_sales.csv",index=False)
+    # RFM uses customer_unique_id and item revenue, excluding freight.
+    p=base.dropna(subset=["customer_unique_id","order_purchase_timestamp"]).copy()
+    snapshot=p.order_purchase_timestamp.max().normalize()+pd.Timedelta(days=1)
+    rfm=p.groupby("customer_unique_id").agg(last_purchase=("order_purchase_timestamp","max"),frequency=("order_id","nunique"),monetary=("item_revenue","sum")).reset_index()
+    rfm["recency_days"]=(snapshot-rfm.last_purchase).dt.days
+    rfm["R_score"]=pd.qcut(rfm.recency_days.rank(method="first"),5,labels=[5,4,3,2,1]).astype(int)
+    rfm["F_score"]=pd.qcut(rfm.frequency.rank(method="first"),5,labels=[1,2,3,4,5]).astype(int)
+    rfm["M_score"]=pd.qcut(rfm.monetary.rank(method="first"),5,labels=[1,2,3,4,5]).astype(int)
+    rfm["RFM_score"]=rfm[["R_score","F_score","M_score"]].astype(str).agg("".join,axis=1)
+    rfm["segment"]=np.select([(rfm.R_score>=4)&(rfm.F_score>=4)&(rfm.M_score>=4),rfm.F_score>=4,rfm.R_score<=2,(rfm.R_score>=3)&(rfm.F_score>=2)],["Champions","Loyal customers","At risk","Potential loyalists"],default="Others")
+    rfm.to_csv(OUT/"rfm_customer_segments.csv",index=False)
+    rfm.groupby("segment",as_index=False).agg(customers=("customer_unique_id","count"),avg_monetary=("monetary","mean"),avg_frequency=("frequency","mean")).to_csv(OUT/"rfm_segment_summary.csv",index=False)
+    # Cohort retention by first observed purchase month.
+    p["order_month"]=p.order_purchase_timestamp.dt.to_period("M")
+    first=p.groupby("customer_unique_id").order_month.min().rename("cohort_month")
+    p=p.join(first,on="customer_unique_id")
+    p["cohort_index"]=(p.order_month-p.cohort_month).apply(lambda x:x.n+1)
+    cohort=p.groupby(["cohort_month","cohort_index"]).customer_unique_id.nunique().reset_index(name="active_customers")
+    cohort["cohort_size"]=cohort.groupby("cohort_month").active_customers.transform("first")
+    cohort["retention_rate"]=cohort.active_customers/cohort.cohort_size
+    cohort["cohort_month"]=cohort.cohort_month.astype(str)
+    cohort.to_csv(OUT/"cohort_retention.csv",index=False)
+    # Power BI-ready fact and dimensions.
+    customers[["customer_id","customer_unique_id","customer_city","customer_state"]].drop_duplicates("customer_id").to_csv(BI/"dim_customers.csv",index=False)
+    dates=pd.DataFrame({"date":pd.date_range(base.order_purchase_timestamp.min().date(),base.order_purchase_timestamp.max().date(),freq="D")})
+    dates["year"]=dates.date.dt.year; dates["quarter"]=dates.date.dt.quarter; dates["month_number"]=dates.date.dt.month; dates["month_name"]=dates.date.dt.strftime("%B"); dates["year_month"]=dates.date.dt.to_period("M").astype(str)
+    dates.to_csv(BI/"dim_date.csv",index=False)
+    base[["order_id","customer_id","order_purchase_timestamp","order_status","item_revenue","freight_value","item_count","delivery_days","delivery_status"]].to_csv(BI/"fact_orders.csv",index=False)
+    delivered=base[base.order_status.eq("delivered")]
+    summary={"orders":int(base.order_id.nunique()),"unique_customers":int(base.customer_unique_id.nunique()),"item_revenue_brl":round(float(base.item_revenue.sum()),2),"freight_brl":round(float(base.freight_value.sum()),2),"average_delivery_days":round(float(delivered.delivery_days.mean()),2),"late_delivery_rate":round(float((delivered.loc[valid.loc[delivered.index],"delivery_status"]=="Late").mean()),4),"rfm_customers":int(len(rfm)),"cohort_months":int(p.cohort_month.nunique())}
+    (OUT/"summary_metrics.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
+    ax=rfm.segment.value_counts().plot(kind="bar",figsize=(9,5),title="Customer Segments (RFM)"); ax.set_xlabel("Segment"); ax.set_ylabel("Customers"); plt.tight_layout(); plt.savefig(FIG/"rfm_segments.png",dpi=180); plt.close()
+    pivot=cohort.pivot(index="cohort_month",columns="cohort_index",values="retention_rate")
+    fig,ax=plt.subplots(figsize=(12,7)); im=ax.imshow(pivot.values,aspect="auto",vmin=0,vmax=1,cmap="Blues"); ax.set_title("Customer Cohort Retention"); ax.set_xlabel("Months Since First Purchase"); ax.set_ylabel("Cohort Month"); ax.set_xticks(range(len(pivot.columns)),pivot.columns); ax.set_yticks(range(len(pivot.index)),pivot.index); fig.colorbar(im,ax=ax,label="Retention rate"); fig.tight_layout(); fig.savefig(FIG/"cohort_retention_heatmap.png",dpi=180); plt.close(fig)
+    print(json.dumps(summary,indent=2)); print("Analysis complete.")
+if __name__=="__main__": main()

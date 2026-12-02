@@ -1,8 +1,11 @@
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 .env
-data/*.csv
-reports/*.csv
-.ipynb_checkpoints/
 .DS_Store
+.ipynb_checkpoints/
+# Raw Olist data (download separately)
+data/*.csv
+# Keep generated reports and figures tracked; ignore temporary files
+reports/*.tmp

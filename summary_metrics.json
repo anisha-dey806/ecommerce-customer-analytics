@@ -1,0 +1,12 @@
+{
+  "orders_in_dataset": 99441,
+  "unique_customers": 96096,
+  "item_revenue_brl": 13591643.7,
+  "freight_value_brl": 2251909.54,
+  "average_order_value_brl": 137.75407637889447,
+  "repeat_customers": 2997,
+  "repeat_customer_rate": 0.031187562437562436,
+  "average_delivery_days": 12.558217098051975,
+  "late_delivery_rate": 0.08112366538820359,
+  "average_review_score": 4.08642062404257
+}

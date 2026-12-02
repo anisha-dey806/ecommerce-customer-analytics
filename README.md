@@ -122,6 +122,33 @@ The script generates analytical CSV files and summary metrics in `reports/`, cha
 
 See [powerbi/README.md](powerbi/README.md) for the suggested relationships, DAX measures, and dashboard page layout. The repository provides Power BI-ready data exports and a build guide; it does **not** currently contain a finished `.pbix` dashboard file.
 
+
+## Customer value and retention (advanced analysis)
+
+The reproducible Python pipeline also calculates RFM scores for **96,096 unique customers**, grouping them into five actionable segments.
+
+![RFM customer segments](reports/figures/rfm_segments.svg)
+
+| Segment | Customers |
+|---|---:|
+| Loyal customers | 31,740 |
+| Potential loyalists | 23,049 |
+| At risk | 23,113 |
+| Others | 11,496 |
+| Champions | 6,698 |
+
+The pipeline also calculates monthly cohort retention and exports the cohort table when run. See `reports/rfm_segment_summary.csv` for the segment-level summary.
+
+## Reproduce the analysis
+
+Install dependencies with `pip install -r requirements.txt`, place the five required Olist source CSV files in `data/`, then run:
+
+```bash
+python src/analyze.py
+```
+
+This regenerates the RFM customer-level file, cohort retention table, category and monthly summaries, visualisations, and Power BI-ready fact/dimension tables. Generated detailed datasets are reproducible outputs and are not all stored in Git to keep the repository lightweight.
+
 ## Notes
 
 - Source dataset files are not included in this repository; download them separately from the Olist dataset source.
